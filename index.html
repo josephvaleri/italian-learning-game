@@ -172,6 +172,10 @@
                     <h3>🏥 Learn Medical Terms <span class="medical-badge">NEW</span></h3>
                     <p>Master Italian medical vocabulary. 300+ terms covering anatomy, conditions, treatments, and equipment.</p>
                 </div>
+                <div class="mode-card medical-card" onclick="startMode('conversazione')">
+                    <h3>🎙️ Conversazione <span class="medical-badge">NEW</span></h3>
+                    <p>Speak Italian out loud with a natural-voiced B1 tutor. Hands-free, with scores for accuracy and pronunciation.</p>
+                </div>
             </div>
         </div>
 
@@ -234,6 +238,17 @@
                 <li>See a medical term and pick the correct translation from 4 options</li>
                 <li>Covers 300+ terms: anatomy, conditions, treatments, and equipment</li>
                 <li>15 random terms per session</li>
+            </ul>
+
+            <h3>🎙️ Conversazione</h3>
+            <ul>
+                <li>A spoken conversation with a B1-level tutor; just talk, no button to press</li>
+                <li>The microphone opens with a soft beep when it's your turn; pause briefly when you've finished</li>
+                <li>🔁 Ripeti replays the tutor (or say “ripeti”); 📝 Testo shows the words, with an English option</li>
+                <li>The speed slider is saved and used every time</li>
+                <li>Each reply is scored for accuracy (grammar and words), pronunciation and fluency</li>
+                <li>Topics: your workbook categories, Easy Italian News, or anything you choose</li>
+                <li>Needs Chrome, a microphone, an Azure Speech key and a Claude API key (⚙️ Settings)</li>
             </ul>
 
             <h3>📱 Mobile Users</h3>
@@ -399,6 +414,7 @@
             else if (mode === 'verbs') initVerbMode();
             else if (mode === 'tenses') initTensesMode();
             else if (mode === 'medical') initMedicalMode();
+            else if (mode === 'conversazione') initConversazione();
         }
 
         function backToModes() {
@@ -980,5 +996,6 @@
             setTimeout(() => { currentIndex++; showMedicalQuestion(); }, 1800);
         }
     </script>
+    <script src="conversazione.js"></script>
 </body>
 </html>
