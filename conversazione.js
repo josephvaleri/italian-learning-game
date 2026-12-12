@@ -273,10 +273,9 @@
         return 'Claude error: ' + e.message;
     }
 
-    const TUTOR_TOOL = {
-        name: 'tutor_turn',
-        description: 'Your next spoken turn as the Italian conversation tutor, plus feedback on the learner\'s last message.',
-        input_schema: {
+    // JSON schema for the tutor's reply (Claude structured outputs: output_config.format).
+    // Newer models (e.g. Claude Sonnet 5.5) reject forced tool use, so we ask for JSON instead.
+    const TUTOR_SCHEMA = {
             type: 'object',
             properties: {
                 reply_it: { type: 'string', description: 'What you say next, in Italian. It is converted to speech, so write it exactly as it should be spoken.' },
@@ -285,7 +284,7 @@
                     type: 'object',
                     description: 'Assessment of the learner\'s LAST message. Omit on your opening turn.',
                     properties: {
-                        accuracy: { type: 'integer', minimum: 0, maximum: 100, description: 'Grammar, vocabulary and naturalness score, using the rubric in the system prompt.' },
+                        accuracy: { type: 'integer', description: 'Grammar, vocabulary and naturalness score from 0 to 100, using the rubric in the system prompt.' },
                         summary_en: { type: 'string', description: 'One short, specific, encouraging sentence in English.' },
                         corrected_it: { type: 'string', description: 'The learner\'s whole message rewritten as natural, correct Italian with the same meaning. Identical if already correct.' },
                         corrections: {
@@ -298,16 +297,26 @@
                                     better: { type: 'string', description: 'The corrected words.' },
                                     why_en: { type: 'string', description: 'Brief explanation in English.' }
                                 },
-                                required: ['said', 'better', 'why_en']
+                                required: ['said', 'better', 'why_en'],
+                                additionalProperties: false
                             }
                         }
                     },
-                    required: ['accuracy', 'summary_en', 'corrected_it', 'corrections']
+                    required: ['accuracy', 'summary_en', 'corrected_it', 'corrections'],
+                    additionalProperties: false
                 }
             },
-            required: ['reply_it', 'reply_en']
-        }
+            required: ['reply_it', 'reply_en'],
+            additionalProperties: false
     };
+
+    // Read Claude's structured JSON reply (the text block; thinking blocks are skipped).
+    function readJson(j) {
+        if (j.stop_reason === 'refusal') throw new Error('Claude declined to answer that turn. Try saying it another way.');
+        if (j.stop_reason === 'max_tokens') throw new Error('Claude\'s reply was cut off. Try again.');
+        const text = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
+        try { return JSON.parse(text); } catch (e) { throw new Error('Claude returned an unexpected answer. Try again.'); }
+    }
 
     function systemPrompt() {
         const s = settings();
@@ -358,7 +367,7 @@ summary_en: one short, specific, encouraging sentence in English.
 corrected_it: the learner's whole message as natural, correct Italian with the same meaning (identical if already correct).
 corrections: each real error (at most 4, most important first) with said, better and a brief English why_en. Empty array if there were no errors.
 
-Always answer by calling the tutor_turn tool.`;
+Reply only with the JSON object described by the response format.`;
         return p;
     }
 
@@ -376,17 +385,18 @@ Always answer by calling the tutor_turn tool.`;
         const s = settings();
         const body = {
             model: s.model,
-            max_tokens: 1200,
+            max_tokens: 4000,   // includes the model's own thinking
             system: [{ type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral' } }],
-            tools: [TUTOR_TOOL],
-            tool_choice: { type: 'tool', name: 'tutor_turn' },
+            output_config: { effort: 'medium', format: { type: 'json_schema', schema: TUTOR_SCHEMA } },
             messages: trimmedHistory()
         };
-        const j = await claudeCall(body);
-        const block = (j.content || []).find(b => b.type === 'tool_use' && b.name === 'tutor_turn');
-        if (!block || !block.input || !block.input.reply_it) throw new Error('Claude returned an unexpected answer. Try again.');
-        const out = block.input;
-        if (out.feedback && typeof out.feedback.accuracy !== 'number') out.feedback.accuracy = Number(out.feedback.accuracy) || null;
+        const out = readJson(await claudeCall(body));
+        if (!out || !out.reply_it) throw new Error('Claude returned an unexpected answer. Try again.');
+        if (out.feedback) {
+            const a = Number(out.feedback.accuracy);
+            out.feedback.accuracy = isNaN(a) ? null : clamp(Math.round(a), 0, 100);
+            if (!Array.isArray(out.feedback.corrections)) out.feedback.corrections = [];
+        }
         return out;
     }
 
@@ -397,7 +407,7 @@ Always answer by calling the tutor_turn tool.`;
 key_vocab: 6 to 8 useful words or expressions from the story.`;
         const baseBody = {
             model: s.model,
-            max_tokens: 1500,
+            max_tokens: 4000,
             tools: [{ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 4, allowed_domains: ['easyitaliannews.com'] }],
             messages: [{ role: 'user', content: prompt }]
         };
@@ -1142,18 +1152,15 @@ key_vocab: 6 to 8 useful words or expressions from the story.`;
 
     function avg(arr) { const a = arr.filter(v => typeof v === 'number' && !isNaN(v)); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; }
 
-    const SUMMARY_TOOL = {
-        name: 'session_summary',
-        description: 'A short end-of-session report for the learner.',
-        input_schema: {
+    const SUMMARY_SCHEMA = {
             type: 'object',
             properties: {
                 strengths_en: { type: 'string', description: 'One or two sentences on what the learner did well, specific to this session.' },
                 focus_en: { type: 'array', items: { type: 'string' }, description: '2–3 specific things to work on next time, each one short, with a tiny Italian example.' },
                 tip_it: { type: 'string', description: 'One short encouraging sentence in simple Italian.' }
             },
-            required: ['strengths_en', 'focus_en', 'tip_it']
-        }
+            required: ['strengths_en', 'focus_en', 'tip_it'],
+            additionalProperties: false
     };
 
     function renderSummary(sess) {
@@ -1201,12 +1208,11 @@ key_vocab: 6 to 8 useful words or expressions from the story.`;
             box.innerHTML = '<div class="cv-note"><span class="cv-spin"></span>Writing your feedback…</div>';
             const transcript = turns.map((t, i) => `${i + 1}. Learner: "${t.text}"` + (t.fb ? ` | accuracy ${t.fb.accuracy}; corrections: ${(t.fb.corrections || []).map(c => `${c.said} → ${c.better}`).join('; ') || 'none'}` : '') + (t.pron ? ` | pronunciation ${Math.round(t.pron.pron)}, fluency ${Math.round(t.pron.flu)}${t.pron.weak.length ? ', weak words: ' + t.pron.weak.map(w => w.w).join(', ') : ''}` : '')).join('\n');
             claudeCall({
-                model: settings().model, max_tokens: 700,
-                tools: [SUMMARY_TOOL], tool_choice: { type: 'tool', name: 'session_summary' },
+                model: settings().model, max_tokens: 3000,
+                output_config: { effort: 'medium', format: { type: 'json_schema', schema: SUMMARY_SCHEMA } },
                 messages: [{ role: 'user', content: `You are an Italian tutor. Here is a B1 learner's spoken practice session (their replies, transcribed automatically, with scores). Write a short end-of-session report.\n\n${transcript}` }]
             }).then(j => {
-                const b = (j.content || []).find(x => x.type === 'tool_use'); if (!b) throw new Error('no summary');
-                const r = b.input;
+                const r = readJson(j); if (!r || !r.strengths_en) throw new Error('no summary');
                 box.innerHTML = `<div class="cv-card"><div class="cv-fb">👍 ${esc(r.strengths_en)}</div>
                     <div class="cv-fb"><strong>Next time, focus on:</strong><ul class="cv-list">${(r.focus_en || []).map(f => `<li>${esc(f)}</li>`).join('')}</ul></div>
                     <div class="cv-fb" style="color:var(--accent-secondary);font-weight:700">🇮🇹 ${esc(r.tip_it)}</div></div>`;
